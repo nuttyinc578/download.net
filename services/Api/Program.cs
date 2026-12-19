@@ -18,6 +18,7 @@ app.UseRateLimiter();
 app.Use(async (ctx, next) => {
     ctx.Response.Headers.XContentTypeOptions = "nosniff";
     ctx.Response.Headers["Referrer-Policy"] = "same-origin";
+    if (ctx.Request.Path.StartsWithSegments("/api")) ctx.Response.Headers.CacheControl = "no-store";
     await next();
 });
 var root = Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, "../../"));
@@ -32,7 +33,17 @@ Directory.CreateDirectory(dataDir);
 var usersFile = Path.Combine(dataDir, "users.json");
 var users = File.Exists(usersFile) ? JsonSerializer.Deserialize<List<Account>>(await File.ReadAllTextAsync(usersFile))! : new List<Account>();
 var userLock = new SemaphoreSlim(1);
-var sessions = new ConcurrentDictionary<string, Session>();
+var sessionFile = Path.Combine(dataDir, "remembered.json");
+var sessions = File.Exists(sessionFile)
+    ? JsonSerializer.Deserialize<Dictionary<string,Session>>(File.ReadAllText(sessionFile))!
+    : new Dictionary<string,Session>();
+var sessionLock = new object();
+void SaveSessions() {
+    var live = sessions.Where(pair => pair.Value.Remember && pair.Value.Expires > DateTimeOffset.UtcNow)
+                       .ToDictionary(pair => pair.Key, pair => pair.Value);
+    File.WriteAllText(sessionFile + ".tmp", JsonSerializer.Serialize(live));
+    File.Move(sessionFile + ".tmp", sessionFile, true);
+}
 var usedTickets = new ConcurrentDictionary<string, long>();
 var secret = Environment.GetEnvironmentVariable("BOOTSTRAP_SECRET") ?? "";
 if (Encoding.UTF8.GetByteCount(secret) < 32) throw new InvalidOperationException("Set BOOTSTRAP_SECRET to at least 32 random characters.");
@@ -65,17 +76,30 @@ async Task<List<AppManifest>> Catalog() {
 }
 string SessionKey(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 Session? Current(HttpContext ctx) {
-    var token = ctx.Request.Cookies["nutty_session"];
-    if (token is null || !sessions.TryGetValue(SessionKey(token), out var session)) return null;
-    if (session.Expires < DateTimeOffset.UtcNow) { sessions.TryRemove(SessionKey(token), out _); return null; }
-    return session;
+    lock (sessionLock) {
+        var token = ctx.Request.Cookies["nutty_session"];
+        if (token is null || !sessions.TryGetValue(SessionKey(token), out var session)) return null;
+        if (session.Expires > DateTimeOffset.UtcNow && users.Any(u => u.Email == session.Email)) return session;
+        sessions.Remove(SessionKey(token));
+        SaveSessions();
+        return null;
+    }
 }
-void SetSession(HttpContext ctx, Account account) {
-    foreach (var old in sessions.Where(s => s.Value.Expires < DateTimeOffset.UtcNow).ToArray()) sessions.TryRemove(old.Key, out _);
+void SetSession(HttpContext ctx, Account account, bool remember) {
     var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-    sessions[SessionKey(token)] = new(account.Name, account.Email, DateTimeOffset.UtcNow.AddDays(7));
-    ctx.Response.Cookies.Append("nutty_session", token, new CookieOptions { HttpOnly = true, Secure = ctx.Request.IsHttps || (!app.Environment.IsDevelopment() && !desktopMode), SameSite = SameSiteMode.Strict, MaxAge = TimeSpan.FromDays(7), Path = "/" });
+    var duration = TimeSpan.FromDays(remember ? 30 : 7);
+    lock (sessionLock) {
+        foreach (var old in sessions.Where(s => s.Value.Expires <= DateTimeOffset.UtcNow).ToArray()) sessions.Remove(old.Key);
+        if (ctx.Request.Cookies["nutty_session"] is { } previous) sessions.Remove(SessionKey(previous));
+        sessions[SessionKey(token)] = new(account.Name, account.Email, DateTimeOffset.UtcNow.Add(duration), remember);
+        SaveSessions();
+    }
+    ctx.Response.Cookies.Append("nutty_session", token, new CookieOptions {
+        HttpOnly = true, Secure = ctx.Request.IsHttps || (!app.Environment.IsDevelopment() && !desktopMode),
+        SameSite = SameSiteMode.Strict, MaxAge = remember ? duration : null, Path = "/"
+    });
 }
+Community.Map(app, dataDir, Current, Catalog);
 app.MapGet("/health", () => Results.Ok(new { status = "ok", service = "nuttyinc-aspire-api" }));
 app.MapPost("/api/auth/signup", async (HttpContext ctx, SignupCredentials input) => {
     if (!input.AcceptedCodeOfConduct || input.CodeOfConductVersion != ConductPolicy.Version || input.CodeOfConductSha256 != ConductPolicy.Sha256)
@@ -92,7 +116,7 @@ app.MapPost("/api/auth/signup", async (HttpContext ctx, SignupCredentials input)
         var next = users.Append(account).ToList();
         await File.WriteAllTextAsync(usersFile + ".tmp", JsonSerializer.Serialize(next));
         File.Move(usersFile + ".tmp", usersFile, true); users = next;
-        SetSession(ctx, account);
+        SetSession(ctx, account, input.Remember);
         return Results.Ok(new { name, email });
     } finally { userLock.Release(); }
 }).RequireRateLimiting("auth");
@@ -104,12 +128,12 @@ app.MapPost("/api/auth/login", async (HttpContext ctx, Credentials input) => {
     var salt = account is null ? new byte[16] : Convert.FromHexString(account.Salt);
     var hash = Rfc2898DeriveBytes.Pbkdf2(input.Password, salt, 600_000, HashAlgorithmName.SHA256, 32);
     if (account is null || !CryptographicOperations.FixedTimeEquals(hash, Convert.FromHexString(account.Hash))) return Results.Json(new { error = "Email or password is incorrect." }, statusCode: 401);
-    SetSession(ctx, account); return Results.Ok(new { account.Name, account.Email });
+    SetSession(ctx, account, input.Remember); return Results.Ok(new { account.Name, account.Email });
 }).RequireRateLimiting("auth");
 app.MapGet("/api/auth/me", (HttpContext ctx) => Current(ctx) is { } s ? Results.Ok(new { s.Name, s.Email }) : Results.Unauthorized());
 app.MapPost("/api/auth/logout", (HttpContext ctx) => {
-    if (ctx.Request.Cookies["nutty_session"] is { } t) sessions.TryRemove(SessionKey(t), out _);
-    ctx.Response.Cookies.Delete("nutty_session", new CookieOptions { Path = "/" }); return Results.Ok();
+    if (ctx.Request.Cookies["nutty_session"] is { } t) lock (sessionLock) { sessions.Remove(SessionKey(t)); SaveSessions(); }
+    ctx.Response.Cookies.Delete("nutty_session", new CookieOptions { Path = "/" }); return Results.Ok(new { signedOut = true });
 });
 app.MapPost("/api/verify", (Ticket ticket) => {
     if (ticket.Nonce is null || ticket.Signature is null || ticket.Nonce.Length != 32 || ticket.Expires < DateTimeOffset.UtcNow.ToUnixTimeSeconds() || ticket.Expires > DateTimeOffset.UtcNow.AddMinutes(3).ToUnixTimeSeconds()) return Results.Unauthorized();
@@ -136,9 +160,9 @@ app.Run();
 
 record Account(string Name, string Email, string Salt, string Hash, ConductAcceptance? CodeOfConduct = null);
 record ConductAcceptance(string Version, string Sha256, DateTimeOffset AcceptedAt);
-record SignupCredentials(string? Name, string? Email, string? Password, bool AcceptedCodeOfConduct = false, string? CodeOfConductVersion = null, string? CodeOfConductSha256 = null);
-record Session(string Name, string Email, DateTimeOffset Expires);
-record Credentials(string? Name, string? Email, string? Password);
+record SignupCredentials(string? Name, string? Email, string? Password, bool AcceptedCodeOfConduct = false, string? CodeOfConductVersion = null, string? CodeOfConductSha256 = null, bool Remember = false);
+record Session(string Name, string Email, DateTimeOffset Expires, bool Remember);
+record Credentials(string? Name, string? Email, string? Password, bool Remember = false);
 record Ticket(string Nonce, long Expires, string Signature);
 record AppManifest(string Id, string Name, string Description, string Kind, string Version, string Publisher, string Url, string Sha256, long Size, string License) {
     public bool Valid() => System.Text.RegularExpressions.Regex.IsMatch(Id ?? "", "^[a-z0-9][a-z0-9-]{1,63}$") && !string.IsNullOrWhiteSpace(Name) && Name.Length <= 100 && Description is { Length: <= 2000 } && Kind is "app" or "game" && Version is { Length: > 0 and <= 40 } && Publisher is { Length: > 0 and <= 100 } && License is { Length: > 0 and <= 100 } && Size is > 0 and <= 2_147_483_648 && System.Text.RegularExpressions.Regex.IsMatch(Sha256 ?? "", "^[a-f0-9]{64}$") && Uri.TryCreate(Url, UriKind.Absolute, out var u) && u.Scheme == "https" && u.Host == "github.com" && u.Port == 443 && u.UserInfo == "" && u.Query == "" && u.Fragment == "" && System.Text.RegularExpressions.Regex.IsMatch(u.AbsolutePath, "^/[^/]+/[^/]+/releases/download/[^/]+/[^/]+\\.vfdn$");

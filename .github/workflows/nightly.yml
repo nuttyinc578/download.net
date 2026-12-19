@@ -15,9 +15,6 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
@@ -25,12 +22,8 @@ jobs:
         with:
           go-version: '1.26.x'
       - run: npm ci
-      - name: Compile Vned flow with pinned upstream runtime
-        shell: pwsh
-        run: |
-          Invoke-WebRequest 'https://raw.githubusercontent.com/nuttyinc578/Vned-progeraiming-lingerge/ca943f962c468b6d1d35025672aa14cec30b4c53/68c9f55e4dc1f/vned/Vned%20Runtime.py' -OutFile "$env:RUNNER_TEMP/vned-runtime.py"
-          $env:VNED_RUNTIME="$env:RUNNER_TEMP/vned-runtime.py"
-          npm run build:web
+      - name: Build website with the committed VNED 2 flow
+        run: npm run build:web
       - run: dotnet build services/Api/Api.csproj -c Release
       - run: npm test
       - run: npm run build:desktop

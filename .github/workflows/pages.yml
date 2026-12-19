@@ -29,3 +29,20 @@ jobs:
           path: dist/site
       - uses: actions/deploy-pages@v4
         id: deployment
+      - name: Verify the published homepage and installer link
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          site=https://nuttyinc578.github.io/download.net
+          for attempt in {1..18}; do
+            if curl -fsSL --max-time 15 "$site/?v=$version" -o "$RUNNER_TEMP/home.html" &&
+               grep -Fq "landing.js?v=$version" "$RUNNER_TEMP/home.html" &&
+               curl -fsSL --max-time 15 "$site/landing.js?v=$version" -o "$RUNNER_TEMP/landing.js" &&
+               grep -Fq "releases/download/v$version/download.net-Setup-$version.exe" "$RUNNER_TEMP/landing.js"; then
+              echo "Published download.net $version at $site/"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::The public page does not yet point to the expected installer."
+          exit 1

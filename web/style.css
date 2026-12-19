@@ -6,3 +6,24 @@
 #signup-conduct{border:1px solid var(--line);border-radius:9px;padding:18px;margin:20px 0}#read-signup-conduct{width:100%;margin-bottom:18px}#signup-conduct-status{display:block;color:var(--muted);line-height:1.5}.policy-pane h2,.policy-pane h3{color:var(--text)}.policy-pane li{margin-bottom:10px}.policy-pane a{overflow-wrap:anywhere}
 
 .update-card{max-width:850px}.update-heading{display:flex;gap:20px;align-items:center}.update-heading .app-icon{margin:0;flex:none}.update-heading h2{margin:0;font-size:1.4rem;letter-spacing:-.03em}#update-badge{color:var(--lime);font-size:.65rem}#update-notes{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:.9rem;color:var(--muted)}#update-notes-box{border-top:1px solid var(--line);padding-top:20px}#update-notes-box summary{cursor:pointer;color:var(--lime)}
+
+/* Community and developer tools */
+.sidebar{overflow-y:auto}
+.sidebar nav{gap:2px}
+.sidebar nav button{padding-block:9px}
+.main-area{min-width:0}
+.people-grid,.community-list{display:grid;gap:16px;margin:26px 0}
+.people-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
+.community-entry{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:22px;overflow-wrap:anywhere}
+.community-entry h3,.community-entry p{margin:6px 0}
+.community-entry p{white-space:pre-wrap;color:var(--muted)}
+.community-entry .actions{margin-top:16px}
+.community-entry:focus{outline:2px solid var(--lime)}
+.community-entry .rating{color:var(--lime);letter-spacing:3px}
+#share-label{padding:18px;border:1px solid var(--lime);border-radius:12px}
+#share-link{font-family:monospace}
+#launcher-beta{color:var(--dark)}
+#background-options{border-bottom:1px solid var(--line);margin-bottom:24px}
+#developers-view .spotlight{flex-wrap:wrap;gap:14px}
+#developers-view .spotlight p{max-width:54ch}
+#developers-view h1,#reviews-view h1{overflow-wrap:anywhere}

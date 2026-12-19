@@ -24,6 +24,7 @@ assert.ok(!ui.includes('Save connection'));
 assert.ok(ui.includes('Choose folder'));
 assert.ok(ui.includes('id="reset-install-folder"'));assert.ok(ui.includes('id="download-settings"'));
 assert.ok(ui.includes('id="updates-view"'));assert.ok(ui.includes('id="install-update"'));
+for (const id of ['profile-form','review-form','invite-form','beta-form','join-program','remember','community-server','app-auto','background']) assert.ok(ui.includes('id="'+id+'"'),id);
 assert.ok(ui.includes('signup-conduct-accepted'));
 assert.ok(ui.includes('Contributor Covenant 2.1'));
 for (const name of ['runtime/api/Api.exe', 'runtime/api/Api.dll', 'runtime/bootstrap/nuttyinc-bootstrap.exe']) assert.ok(fs.statSync(path.join(folder, 'resources', name)).size > 0, name);
