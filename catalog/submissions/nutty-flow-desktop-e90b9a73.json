@@ -1,0 +1,12 @@
+{
+  "id": "nutty-flow-desktop",
+  "name": "nuttyflow",
+  "description": "a streaming service for pc",
+  "kind": "app",
+  "version": "1.0.0",
+  "publisher": "nuttyinc065",
+  "url": "https://github.com/nuttyinc065/download.net/releases/download/app-nutty-flow-desktop-e90b9a73/nutty-flow-desktop.vfdn",
+  "sha256": "594ce33ae9d4dddc2d16fd42b7d36c3fc6aa7a40820451c1f486e4a4bf02015f",
+  "size": 16378791,
+  "license": "mit license"
+}
